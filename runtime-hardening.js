@@ -99,5 +99,37 @@ patch(
   "app.get('/admin/export-download', async (req, res) => {\n  return res.status(404).send('Not found');"
 );
 
+
+// Temporary recovery boundary: protect the existing catalog and customer data
+// until live payment verification and the full security review are complete.
+patch(
+  'password-protected read-only recovery preview',
+  "const app = express();",
+  `const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  if (req.path === '/health' && req.method === 'GET') return res.status(200).json({status:'ok'});
+  const previewPassword = process.env.ADMIN_PASSWORD;
+  if (!previewPassword) return res.status(503).send('Recovery preview unavailable.');
+  const given = String(req.headers.authorization || '');
+  const expected = 'Basic ' + Buffer.from('preview:' + previewPassword, 'utf8').toString('base64');
+  const digest = value => crypto.createHash('sha256').update(value).digest();
+  if (!crypto.timingSafeEqual(digest(given), digest(expected))) {
+    res.setHeader('WWW-Authenticate', 'Basic realm="Sugar Oak Lane recovery preview", charset="UTF-8"');
+    return res.status(401).send('Private recovery preview. Sign in to continue.');
+  }
+  const pathname = req.path.toLowerCase().replace(/\\/+$/, '');
+  if (!['GET','HEAD','OPTIONS'].includes(req.method) || ['/order-success','/sol/order-confirmed','/order-success.html','/sol-order-confirmed.html'].includes(pathname)) {
+    return res.status(503).json({success:false, message:'This recovery preview is read-only. Checkout is not yet enabled.'});
+  }
+  next();
+});`
+);
+
 fs.writeFileSync(runtimePath, src, 'utf8');
 require(runtimePath);
